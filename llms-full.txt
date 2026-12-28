@@ -2793,7 +2793,7 @@ To generate (or re-generate) the baseline file, run:
 pyrefly check --baseline="<path to baseline file>" --update-baseline
 ```
 
-See the [Error Suppressions docs](./error-suppressions.mdx#baseline-files-experimental) for
+See the [Error Suppressions docs](./error-suppressions.mdx#baseline-files) for
 more details on how baseline files work.
 
 - Type: path to a JSON file
@@ -3153,7 +3153,6 @@ Enables additional error codes on top of the default for stricter checking.
 The [`overlapping-overload`](./error-kinds.mdx#overlapping-overload) diagnostic is
 promoted from warning to error.
 
-- Sets [`strict-callable-subtyping`](#strict-callable-subtyping) `= true`
 - Enables or raises to errors: [`bad-descriptor-inheritance`](./error-kinds.mdx#bad-descriptor-inheritance), [`bad-override-descriptor`](./error-kinds.mdx#bad-override-descriptor), [`direct-abstract-base-instantiation`](./error-kinds.mdx#direct-abstract-base-instantiation), [`implicit-any`](./error-kinds.mdx#implicit-any) (covers every implicit-`Any` sub-kind), [`instance-var-assign`](./error-kinds.mdx#instance-var-assign), <Since version="1.6.0">[`invalid-variance-data-field`](./error-kinds.mdx#invalid-variance-data-field)</Since>, [`method-assign`](./error-kinds.mdx#method-assign), [`missing-override-decorator`](./error-kinds.mdx#missing-override-decorator), [`open-unpacking`](./error-kinds.mdx#open-unpacking), [`possibly-uninitialized-attribute`](./error-kinds.mdx#possibly-uninitialized-attribute), [`potential-bad-keyword-argument`](./error-kinds.mdx#potential-bad-keyword-argument), [`property-type-mismatch`](./error-kinds.mdx#property-type-mismatch), [`unused-ignore`](./error-kinds.mdx#unused-ignore)
 
 <Since version="1.1.0">
@@ -3167,7 +3166,6 @@ for more stability and an opt-in experience for new errors.
 
 Enables every error kind at `error` severity. Directives like `reveal-type` remain informational, and hints about inactive and unused code remain hints.
 
-- Sets [`strict-callable-subtyping`](#strict-callable-subtyping) `= true`
 - Enables every error kind at `error` severity
 
 </Since>
@@ -3524,26 +3522,6 @@ class-decorator-behavior = "ignore"
 - Flag equivalent: `--class-decorator-behavior`
 
 </Since>
-
-### `strict-callable-subtyping`
-
-Controls whether Pyrefly enforces strict parameter compatibility when checking
-callable subtyping for signatures with `*args: Any, **kwargs: Any`.
-
-When set to `false` (the default), `*args: Any, **kwargs: Any` in a signature
-is treated as gradual, like `...` (ellipsis): it is compatible with any
-parameters, while the other parameters in the signature are still checked.
-This is a pragmatic default because many real-world stubs and decorators use
-`*args: Any, **kwargs: Any` as a wildcard signature.
-
-When set to `true`, parameter list compatibility is checked strictly even when
-`*args: Any, **kwargs: Any` is present.
-
-[Try it in the sandbox.](https://pyrefly.org/sandbox/?project=N4IgZglgNgpgziAXKOBDAdgEwEYHsAeAdAA4CeSIAxlKnHAAQCCiAOuvR-ZjGPWABRwYUMABp6AKlQAnAOZxxEiQGsA7jPkBKRPUJ621WgwBC-Rtrad6AYnoARHqgCuUAC71%2BYVFCHb66XHoYaWlcaXpAFAJ6DFJ6OAhZdFRXJ2kYeggGSlwAW2JkiGxYelUIVwALegADfik5OB1GdFJFFXV6xubNKstOWwBlV2kISnd%2BIacYP2DQ8Kia-B0IdFdurlx4f1x3VEpKGGIdqChouSccmBX6KEzXBgrk6tqNBqZm1rUXztI1zA24Xocbi8ARCETiRYZFZ%2BPSEECiEBkNJgKCkQiuXJQCi2AAKpGRqLiGBwBHo2XQkFkqQKuHQhDYAxg6XKrlcxAaAHoOUieKjCGFZBzLhy-pQ4BzyZTqa4ILSOXwwtEAG6oaCoIrpSUJaWy9i4Q66uD09BkCq0gC0SuC8Vp9AAvPQWCAAMyEACMACYnWw4EMRq5zZRvDQNea4E5sK5SMRlrJ7fQJjA2ABtGZhOAAXTYTnQEDyYVcMEw5swEDSowgVvjAHIEgE0tW2AEA2kAI5OMtF83KGCkc27fZ0GvtdCN9AgAC%2BCN2MqtADFoDAKGgsHgiGRJ0A)
-
-- Type: `bool`
-- Default: `false`
-- Flag equivalent: `--strict-callable-subtyping`
 
 <Since version="1.3.0">
 
@@ -9304,7 +9282,7 @@ By default, `pyrefly suppress` places suppression comments on the line before th
 pyrefly suppress --comment-location=same-line
 ```
 
-## Baseline Files (Experimental)
+## Baseline Files
 
 Pyrefly also supports storing errors in a baseline file. Any errors matching the baseline will be ignored and only new errors will be reported.
 This is useful when introducing type checking to a project for the first time, or when rolling out changes that require many suppression comments.
@@ -9482,8 +9460,6 @@ Run the commands with the same working directory relative to the project root so
 that relative paths in the reports and baseline refer to the same files.
 
 </Since>
-
-This feature is experimental, so please submit any feedback or requests you have on our Github repo.
 
 ## Upgrading Pyrefly (And other changes that introduce new type errors)
 
@@ -10261,7 +10237,7 @@ use it.
 
 When a BasedPyright baseline is found, `pyrefly init` also sets
 `baseline-matching-mode = "column-ordered"` and `baseline-auto-update = true`.
-See [baseline files](../error-suppressions.mdx#baseline-files-experimental) for
+See [baseline files](../error-suppressions.mdx#baseline-files) for
 what these do.
 
 </Since>
@@ -10390,7 +10366,7 @@ checker.
     - [Suppression comments](../error-suppressions.mdx#error-suppression-comments)
       silence errors inline with `# pyrefly: ignore`, and `pyrefly suppress`
       adds them across the project in bulk.
-    - A [baseline](../error-suppressions.mdx#baseline-files-experimental)
+    - A [baseline](../error-suppressions.mdx#baseline-files)
       records the current errors in a file, so CI reports only newly introduced
       ones and your source stays untouched. This is useful if you are migrating
       a very large codebase.
@@ -11100,7 +11076,7 @@ visible and can be cleared file by file.
 
 If your codebase is large enough that suppression comments would mean churn
 across thousands of lines, use a
-[baseline](../../error-suppressions.mdx#baseline-files-experimental) instead:
+[baseline](../../error-suppressions.mdx#baseline-files) instead:
 
 ```sh
 pyrefly check --baseline="pyrefly_baseline.json" --update-baseline
@@ -11375,8 +11351,7 @@ translation:
 preset = "strict"
 ```
 
-The [`strict` preset](../../configuration.mdx#preset-strict) sets
-`strict-callable-subtyping = true` and enables
+The [`strict` preset](../../configuration.mdx#preset-strict) enables
 [`implicit-any`](../../error-kinds.mdx#implicit-any) (which covers every
 implicit-`Any` sub-kind),
 <Since version="1.4.0">[`method-assign`](../../error-kinds.mdx#method-assign)</Since>,
@@ -12096,7 +12071,7 @@ comments on the line before an error, use
 
 If your codebase is large enough that suppression comments would mean churn
 across thousands of lines, use a
-[baseline](../../error-suppressions.mdx#baseline-files-experimental) instead:
+[baseline](../../error-suppressions.mdx#baseline-files) instead:
 
 ```sh
 pyrefly check --baseline="pyrefly_baseline.json" --update-baseline
@@ -12362,8 +12337,8 @@ the [diagnostic mapping](diagnostics-reference.mdx).
 
 Pyright strict mode enables its own collection of `report*` rules, including
 several linter-like checks. Pyrefly's
-[`strict` preset](../../configuration.mdx#preset-strict) instead sets
-`strict-callable-subtyping = true` and enables these error kinds:
+[`strict` preset](../../configuration.mdx#preset-strict) instead enables these
+error kinds:
 
 - [`implicit-any`](../../error-kinds.mdx#implicit-any), which covers every
   implicit-`Any` sub-kind;
@@ -12812,7 +12787,7 @@ divergences — independently of Pants.
 
 A large codebase will have pre-existing errors under a stricter configuration.
 Record them in a
-[baseline](./error-suppressions.mdx#baseline-files-experimental) so `check` only
+[baseline](./error-suppressions.mdx#baseline-files) so `check` only
 fails on *new* ones. Set the path in `pants.toml` — the plugin materializes the
 baseline into its sandbox only when `[pyrefly].baseline` names it, so a
 `baseline` key in `pyrefly.toml` has no effect here — and commit the file:
@@ -13267,7 +13242,7 @@ Here are the main reasons to consider Pyrefly:
 * **Built-in Pydantic and Django support.** Pyrefly has native support for [Pydantic](./pydantic.mdx) and [Django](./django.mdx), handling special type-checking behavior that can't be expressed in the current type system. Mypy is the only other type checker that supports these packages, via third-party plugins.
 * **Useful peripheral tools:** Pyrefly comes with a suite of useful tools to help you get the most out of your type annotations:
     * [`pyrefly coverage`](./report.mdx) to measure type coverage across your codebase and enforce it in CI.
-    * [Error baselines](./error-suppressions.mdx#baseline-files-experimental) to track and suppress pre-existing errors without modifying source code.
+    * [Error baselines](./error-suppressions.mdx#baseline-files) to track and suppress pre-existing errors without modifying source code.
     * [`pyrefly infer`](./autotype.mdx) to automatically add inferred type annotations to your code.
     * [`pyrefly init`](./migrate/index.mdx) for automatic config migration from mypy or pyright.
     * [`pyrefly suppress`](./error-suppressions.mdx#upgrading-pyrefly-and-other-changes-that-introduce-new-type-errors) for automatic bulk error suppression during upgrades.
