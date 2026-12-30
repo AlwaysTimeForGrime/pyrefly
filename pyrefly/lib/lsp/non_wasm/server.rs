@@ -250,6 +250,7 @@ use pyrefly_types::class::ClassType;
 use pyrefly_types::env::TypeEnv;
 use pyrefly_util::absolutize::Absolutize as _;
 use pyrefly_util::arc_id::ArcId;
+use pyrefly_util::arc_id::WeakArcId;
 use pyrefly_util::events::CategorizedEvents;
 use pyrefly_util::fs_anyhow;
 use pyrefly_util::globs::FilteredGlobs;
@@ -1262,7 +1263,9 @@ pub(crate) struct Server {
     /// treat them like regular files throughout the server.
     unsaved_file_tracker: UnsavedFileTracker,
     /// A set of configs where we have already indexed all the files within the config.
-    indexed_configs: Mutex<HashSet<ArcId<ConfigFile>>>,
+    /// Weak refs: config reloads create fresh `ArcId`s, and strong refs here would
+    /// retain every superseded `ConfigFile` for the life of the server.
+    indexed_configs: Mutex<HashSet<WeakArcId<ConfigFile>>>,
     /// A set of workspaces where we have already performed best-effort indexing.
     /// The user might open vscode at the root of the filesystem, so workspace indexing is
     /// performed with best effort up to certain limit of user files. When the workspace changes,
@@ -3911,6 +3914,15 @@ impl Server {
         );
     }
 
+    /// Records `config` as indexed, returning true the first time this config
+    /// identity is seen. Dead weak refs are purged so the set does not
+    /// accumulate one entry per config reload.
+    fn mark_config_indexed(&self, config: &ArcId<ConfigFile>) -> bool {
+        let mut indexed_configs = self.indexed_configs.lock();
+        indexed_configs.retain(|indexed| !indexed.vacant());
+        indexed_configs.insert(config.downgrade())
+    }
+
     fn populate_project_files_if_necessary(
         &self,
         config_to_populate_files: Option<ArcId<ConfigFile>>,
@@ -3923,7 +3935,7 @@ impl Server {
             match self.indexing_mode {
                 IndexingMode::None => {}
                 IndexingMode::LazyNonBlockingBackground => {
-                    if self.indexed_configs.lock().insert(config.dupe()) {
+                    if self.mark_config_indexed(&config) {
                         self.recheck_queue.queue_task(
                             TelemetryEventKind::PopulateProjectFiles,
                             Box::new(move |server, _telemetry, telemetry_event| {
@@ -3934,7 +3946,7 @@ impl Server {
                     }
                 }
                 IndexingMode::LazyBlocking => {
-                    if self.indexed_configs.lock().insert(config.dupe()) {
+                    if self.mark_config_indexed(&config) {
                         self.populate_all_project_files_in_config(config, telemetry);
                     }
                 }
@@ -3957,7 +3969,7 @@ impl Server {
             if config.skip_lsp_config_indexing {
                 continue;
             }
-            if self.indexed_configs.lock().insert(config.dupe()) {
+            if self.mark_config_indexed(&config) {
                 self.populate_all_project_files_in_config(config, telemetry);
             }
         }

@@ -266,17 +266,13 @@ pub(crate) enum AllOffPartial {
     Partial,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct InlayHintConfig {
     #[serde(default)]
     pub(crate) call_argument_names: AllOffPartial,
     #[serde(default = "default_true")]
     pub(crate) function_return_types: bool,
-    #[expect(
-        dead_code,
-        reason = "Accepted for Pylance compatibility, but has no effect"
-    )]
     #[serde(default)]
     pub(crate) pytest_parameters: bool,
     #[serde(default = "default_true")]

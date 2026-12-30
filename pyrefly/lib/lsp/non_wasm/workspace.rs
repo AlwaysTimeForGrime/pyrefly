@@ -187,7 +187,14 @@ impl ConfigConfigurer for WorkspaceConfigConfigurer {
         for error in &errors {
             error.print();
         }
-        let config = ArcId::new(config);
+        // Reuse the `ArcId` of a value-equal live config so that pointer-identity
+        // comparisons (e.g. in `Transaction::invalidate_config`) see no change
+        // when a reload produced an identical config.
+        let config = self
+            .0
+            .loaded_configs
+            .get_value_equal(&config)
+            .unwrap_or_else(|| ArcId::new(config));
 
         if let Some(source_db) = &config.source_db {
             self.0
@@ -228,6 +235,19 @@ impl WeakConfigCache {
             info!("Cleared {purged_config_count} dropped configs from config cache");
         }
         SmallSet::from_iter(configs.iter().filter_map(|c| c.upgrade()))
+    }
+
+    /// Returns a live config equal to `config` by value, if one exists.
+    /// `ConfigFile`'s `PartialEq` ignores derived fields (`source_db`,
+    /// `target_configs`, `resolved_configs`), so equality means the resolved
+    /// configuration is identical and the existing `ArcId` can be reused.
+    /// Reusing it keeps the pointer-identity comparisons in
+    /// `Transaction::invalidate_config` stable across config reloads that
+    /// changed nothing.
+    pub(crate) fn get_value_equal(&self, config: &ConfigFile) -> Option<ArcId<ConfigFile>> {
+        self.clean_and_get_configs()
+            .into_iter()
+            .find(|c| c.as_ref() == config)
     }
 }
 
@@ -358,7 +378,7 @@ pub(crate) enum ServerMode {
 }
 
 /// https://code.visualstudio.com/docs/python/settings-reference#_pylance-language-server
-#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LspAnalysisConfig {
     pub(crate) diagnostic_mode: Option<DiagnosticMode>,
@@ -594,8 +614,11 @@ impl Workspaces {
 
         if let Some(python_path) = config.python_path {
             self.update_workspace(scope_uri, |workspace, _| {
-                *modified = true;
-                workspace.client_interpreter = Some(PathBuf::from(python_path));
+                set_if_changed(
+                    &mut workspace.client_interpreter,
+                    Some(PathBuf::from(python_path)),
+                    modified,
+                );
             });
         }
 
@@ -607,8 +630,7 @@ impl Workspaces {
                 .flatten()
             {
                 self.update_workspace(scope_uri, |workspace, _| {
-                    *modified = true;
-                    workspace.search_path = Some(extra_paths);
+                    set_if_changed(&mut workspace.search_path, Some(extra_paths), modified);
                 });
             }
             self.update_project_excludes(modified, scope_uri, pyrefly.extra_project_excludes);
@@ -675,8 +697,7 @@ impl Workspaces {
             // Handle analysis config nested under pyrefly (e.g., pyrefly.analysis)
             if let Some(analysis) = pyrefly.analysis {
                 self.update_workspace(scope_uri, |workspace, _| {
-                    *modified = true;
-                    workspace.lsp_analysis_config = Some(analysis);
+                    set_if_changed(&mut workspace.lsp_analysis_config, Some(analysis), modified);
                 });
             }
             if let Some(config_path) = pyrefly.config_path {
@@ -686,8 +707,7 @@ impl Workspaces {
         // Always handle analysis at top level (no longer conditional on analysis_handled)
         if let Some(analysis) = config.analysis {
             self.update_workspace(scope_uri, |workspace, _| {
-                *modified = true;
-                workspace.lsp_analysis_config = Some(analysis);
+                set_if_changed(&mut workspace.lsp_analysis_config, Some(analysis), modified);
             });
         }
     }

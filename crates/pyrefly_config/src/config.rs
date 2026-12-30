@@ -2951,11 +2951,13 @@ mod tests {
     use pyrefly_python::module_path::ModuleStyle;
     use pyrefly_util::includes::Includes;
     use pyrefly_util::test_path::TestPath;
+    use serde_json::Value as JsonValue;
     use starlark_map::smallset;
     use tempfile::TempDir;
 
     use super::*;
     use crate::base::ExtraConfigs;
+    use crate::base::RecursionOverflowHandler;
     use crate::base::UntypedDefBehavior;
     use crate::environment::interpreters::InterpreterDiscoveryCommand;
     use crate::error_kind::ErrorKind;
@@ -7324,5 +7326,358 @@ bad-override = "error"
             InternedPath::from_path(root.path()),
             "**/uv.lock".to_owned(),
         )));
+    }
+
+    /// Top-level serialized keys that carry derived or runtime metadata
+    /// rather than resolved configuration semantics. Mutations of these
+    /// fields are allowed to preserve `PartialEq` equality. Every other
+    /// serialized field is expected to participate in equality: two
+    /// configs differing only in a semantic field must compare unequal,
+    /// which is what lets `ArcId`-keyed caches (e.g. LSP loader caches and
+    /// `Transaction::invalidate_config`) detect real config changes.
+    ///
+    /// All fields that `ConfigFile`'s `PartialEq` ignores
+    /// (`source_db`, `fallback_source_db`, `module_names`,
+    /// `target_configs`, `resolved_configs`, `synthesized_preset_reason`,
+    /// `extended_config_paths`, `source`) are `#[serde(skip)]` and never
+    /// appear here. When adding a new config option, classify it: if it
+    /// affects analysis it must be populated in `maximal_config_file`
+    /// and must break equality; if it is derived state it belongs in
+    /// this list.
+    const NON_SEMANTIC_SERIALIZED_FIELDS: &[&str] = &[];
+
+    /// A `ConfigBase` with every field populated to a non-default value.
+    /// Written as an exhaustive literal so that adding a field to
+    /// `ConfigBase` is a compile error here until the field is
+    /// classified.
+    fn maximal_config_base() -> ConfigBase {
+        ConfigBase {
+            preset: Some(Preset::Strict),
+            errors: Some(ErrorDisplayConfig::new(HashMap::from([
+                (ErrorKind::MissingImport, Severity::Warn),
+                (ErrorKind::BadAssignment, Severity::Error),
+                (ErrorKind::UnusedIgnore, Severity::Ignore),
+            ]))),
+            permissive_ignores: Some(true),
+            // `permissive-ignores` and `enabled-ignores` are mutually
+            // exclusive in real configs; both are populated here so that
+            // mutations of either field are exercised. `configure_at`
+            // reports a config error for the combination, which the test
+            // ignores.
+            enabled_ignores: Some(smallset! {Tool::Pyrefly, Tool::Mypy}),
+            type_ignore_unknown_tag_behavior: Some(
+                TypeIgnoreUnknownTagBehavior::DowngradeToWarning,
+            ),
+            replace_imports_with_any: Some(vec![
+                ModuleWildcard::new("vendor.*").unwrap(),
+                ModuleWildcard::new("!vendor.safe").unwrap(),
+            ]),
+            ignore_missing_imports: Some(vec![ModuleWildcard::new("legacy.*").unwrap()]),
+            replace_untyped_imports_with_any: Some(vec![ModuleWildcard::new("untyped.*").unwrap()]),
+            untyped_def_behavior: Some(UntypedDefBehavior::SkipAndInferReturnAny),
+            check_unannotated_defs: Some(true),
+            infer_return_types: Some(InferReturnTypes::Checked),
+            legacy_generator_send_type: Some(true),
+            class_decorator_behavior: Some(ClassDecoratorBehavior::Ignore),
+            disable_type_errors_in_ide: Some(true),
+            ignore_errors_in_generated_code: Some(true),
+            infer_with_first_use: Some(false),
+            pytorch_efficiency_lints: Some(true),
+            recursion_depth_limit: Some(25),
+            recursion_overflow_handler: Some(RecursionOverflowHandler::PanicWithDebugInfo),
+            strict_callable_subtyping: Some(true),
+            strict_partial_subtyping: Some(true),
+            legacy_overload_expansion: Some(true),
+            treat_all_caps_as_final: Some(true),
+            infer_param_types_from_docstring: Some(true),
+            extras: ExtraConfigs(Table::new()),
+        }
+    }
+
+    /// A `ConfigFile` with every serialized field populated to a
+    /// non-default value. Written as an exhaustive literal so that adding
+    /// a field to `ConfigFile`, `ConfigBase`, `Interpreters`,
+    /// `PythonEnvironment`, `SubConfig`, or `CoverageConfig` is a compile
+    /// error here until the field is classified: serialized fields must
+    /// be populated above, `#[serde(skip)]` fields must keep their
+    /// default values.
+    ///
+    /// `#[serde(skip)]` fields that `PartialEq` still compares
+    /// (`search_path_from_args`, `reveal_type_qualified_names`,
+    /// `import_root`, `fallback_search_path`, and the
+    /// `PythonEnvironment::interpreter_*` fields) must stay at their
+    /// defaults: they cannot round-trip through serialization, so any
+    /// non-default value would make every mutated candidate compare
+    /// unequal and void the test. They remain a known coverage gap; none
+    /// of them are set from `pyrefly.toml`. `source` is in the same
+    /// position for the same reason, and must stay `Synthetic`.
+    ///
+    /// `skip_interpreter_query` and `ignore-if-build-system-missing`
+    /// keep `configure_at` free of interpreter discovery and build-system
+    /// queries.
+    fn maximal_config_file() -> ConfigFile {
+        ConfigFile {
+            source: ConfigSource::Synthetic(None),
+            required_version: Some(">=1.0.0".to_owned()),
+            extends: Some(PathBuf::from("base.toml")),
+            project_includes: Globs::new(vec!["src/**/*.py".to_owned(), "lib/**/*.pyi".to_owned()])
+                .unwrap(),
+            project_excludes: Globs::new(vec!["vendor/**".to_owned()]).unwrap(),
+            disable_project_excludes_heuristics: true,
+            disable_pythonpath_warning: true,
+            disable_path_interpreter_warning: true,
+            search_path_from_args: Vec::new(),
+            reveal_type_qualified_names: false,
+            use_shape_comments_and_stubs: Some(false),
+            search_path_from_file: vec![PathBuf::from("src"), PathBuf::from("lib")],
+            import_root: None,
+            fallback_search_path: FallbackSearchPath::default(),
+            disable_search_path_heuristics: true,
+            enable_fallback_search_path: true,
+            typeshed_path: Some(PathBuf::from("typings")),
+            baseline: Some(PathBuf::from("baseline.json")),
+            baseline_error_level: Some(Severity::Warn),
+            baseline_matching_mode: BaselineMatchingMode::ColumnOrdered,
+            baseline_format: BaselineFormat::Minimal,
+            baseline_auto_update: true,
+            output_format: Some(OutputFormat::Sarif),
+            interpreters: Interpreters {
+                python_interpreter_path: Some(ConfigOrigin::config(PathBuf::from(
+                    "venv/bin/python",
+                ))),
+                fallback_python_interpreter_name: Some(ConfigOrigin::config("python3".to_owned())),
+                python_interpreter_find_command: Some(
+                    InterpreterDiscoveryCommand::try_from(vec![
+                        "python".to_owned(),
+                        "-c".to_owned(),
+                        "import sys; print(sys.executable)".to_owned(),
+                    ])
+                    .unwrap(),
+                ),
+                conda_environment: Some(ConfigOrigin::config("base".to_owned())),
+                skip_interpreter_query: true,
+                run_python_for_environment: true,
+            },
+            python_environment: PythonEnvironment {
+                python_platform: Some(PythonPlatform::All),
+                python_version: Some(PythonVersion::new(3, 12, 0)),
+                site_package_path: Some(vec![PathBuf::from("venv/lib/python3.12/site-packages")]),
+                interpreter_site_package_path: Vec::new(),
+                interpreter_editable_path: Vec::new(),
+                interpreter_stdlib_path: Vec::new(),
+                interpreter_pyrefly_version: None,
+            },
+            root: maximal_config_base(),
+            sub_configs: vec![SubConfig {
+                matches: Glob::new("src/**".to_owned()).unwrap().into(),
+                settings: maximal_config_base(),
+            }],
+            coverage: CoverageConfig {
+                includes: Some(Globs::new(vec!["src/**".to_owned()]).unwrap()),
+                excludes: Some(Globs::new(vec!["src/generated/**".to_owned()]).unwrap()),
+                extras: ExtraConfigs(Table::new()),
+            },
+            use_ignore_files: false,
+            script_command: Some(vec!["uv".to_owned(), "run".to_owned()]),
+            build_system: Some(
+                toml::from_str::<BuildSystem>(
+                    "type = \"custom\"\n\
+                     command = [\"true\"]\n\
+                     repo-root = \"/repo\"\n\
+                     ignore-if-build-system-missing = true\n\
+                     search-path-prefix = [\"stubs\"]\n\
+                     catch-all-targets = [\"//foo:bar\"]\n\
+                     catch-all-targets-only = true",
+                )
+                .unwrap(),
+            ),
+            source_db: None,
+            fallback_source_db: None,
+            module_names: None,
+            target_configs: ArcId::new(RwLock::new(SmallMap::new())),
+            resolved_configs: Default::default(),
+            min_severity: Some(Severity::Error),
+            only: Some(vec![ErrorKind::MissingImport, ErrorKind::BadAssignment]),
+            skip_lsp_config_indexing: true,
+            extra_file_extensions: vec![".pyx".to_owned()],
+            django_model_modules: vec![ModuleName::from_str("myapp.models")],
+            django_settings_module: Some(ModuleName::from_str("myapp.settings")),
+            synthesized_preset_reason: None,
+            extended_config_paths: Vec::new(),
+        }
+    }
+
+    #[derive(Debug, Clone, PartialEq, Eq)]
+    enum PathSeg {
+        Key(String),
+        Index(usize),
+    }
+
+    /// Scalar mutations that keep the value deserializable in most
+    /// positions. Mutations that produce invalid values are skipped by
+    /// the caller when deserialization fails. String mutations use a
+    /// digit-free placeholder: parsers with unanchored patterns can still
+    /// accept suffixed input (e.g. `PythonVersion` parses `"3.12-mutated"`
+    /// as 3.12), which would falsely suggest the field is ignored by
+    /// `PartialEq`.
+    fn mutated_scalar(value: &JsonValue) -> Option<JsonValue> {
+        match value {
+            JsonValue::String(_) => Some(JsonValue::String("__mutated__".to_owned())),
+            JsonValue::Number(n) => n
+                .as_i64()
+                .and_then(|i| i.checked_add(1))
+                .map(JsonValue::from)
+                .or_else(|| n.as_f64().map(|f| JsonValue::from(f + 1.0))),
+            JsonValue::Bool(b) => Some(JsonValue::Bool(!b)),
+            _ => None,
+        }
+    }
+
+    /// Collects `(path, replacement)` pairs for every scalar leaf in
+    /// `value`, plus a removal mutation for every leaf (removal is the
+    /// only mutation guaranteed to stay valid for enum-typed leaves).
+    fn collect_leaf_mutations(
+        value: &JsonValue,
+        path: &mut Vec<PathSeg>,
+        out: &mut Vec<(Vec<PathSeg>, Option<JsonValue>)>,
+    ) {
+        match value {
+            JsonValue::Object(map) => {
+                for (key, child) in map {
+                    path.push(PathSeg::Key(key.clone()));
+                    collect_leaf_mutations(child, path, out);
+                    path.pop();
+                }
+            }
+            JsonValue::Array(array) => {
+                for (index, child) in array.iter().enumerate() {
+                    path.push(PathSeg::Index(index));
+                    collect_leaf_mutations(child, path, out);
+                    path.pop();
+                }
+            }
+            _ => {
+                if let Some(replacement) = mutated_scalar(value) {
+                    out.push((path.clone(), Some(replacement)));
+                }
+                out.push((path.clone(), None));
+            }
+        }
+    }
+
+    /// Applies a leaf mutation to `doc`: `Some(v)` replaces the leaf,
+    /// `None` removes it (object key or array element).
+    fn apply_leaf_mutation(
+        doc: &mut JsonValue,
+        path: &[PathSeg],
+        replacement: Option<&JsonValue>,
+    ) -> bool {
+        let Some((last, parents)) = path.split_last() else {
+            return false;
+        };
+        let mut node = doc;
+        for seg in parents {
+            node = match (node, seg) {
+                (JsonValue::Object(map), PathSeg::Key(key)) => match map.get_mut(key) {
+                    Some(child) => child,
+                    None => return false,
+                },
+                (JsonValue::Array(array), PathSeg::Index(index)) => match array.get_mut(*index) {
+                    Some(child) => child,
+                    None => return false,
+                },
+                _ => return false,
+            };
+        }
+        match (node, last, replacement) {
+            (JsonValue::Object(map), PathSeg::Key(key), Some(v)) => {
+                map.insert(key.clone(), v.clone());
+                true
+            }
+            (JsonValue::Object(map), PathSeg::Key(key), None) => map.remove(key).is_some(),
+            (JsonValue::Array(array), PathSeg::Index(index), Some(v)) => {
+                if *index < array.len() {
+                    array[*index] = v.clone();
+                    true
+                } else {
+                    false
+                }
+            }
+            (JsonValue::Array(array), PathSeg::Index(index), None) => {
+                if *index < array.len() {
+                    array.remove(*index);
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Deserializes and resolves a mutated config the same way the LSP's
+    /// `WorkspaceConfigConfigurer` does before deduplicating by value.
+    /// Returns `None` when the document does not deserialize into a
+    /// `ConfigFile` (expected for enum-typed leaf mutations).
+    fn try_resolve_config_json(config_json: &JsonValue) -> Option<ConfigFile> {
+        let mut config: ConfigFile = serde_json::from_value(config_json.clone()).ok()?;
+        config.configure_at(None);
+        Some(config)
+    }
+
+    /// Every serialized field that affects analysis must participate in
+    /// `ConfigFile`'s `PartialEq`. This test serializes the maximal
+    /// fixture, mutates it at every serialized leaf — scalar replacement
+    /// and removal — runs `configure_at` on each variant (matching where
+    /// the LSP dedups), and asserts the resolved configs compare unequal.
+    /// Fields listed in `NON_SEMANTIC_SERIALIZED_FIELDS` are exempt.
+    #[test]
+    fn partial_eq_covers_semantic_fields() {
+        let base_config = maximal_config_file();
+        let base_doc = serde_json::to_value(&base_config).unwrap();
+        let JsonValue::Object(base_object) = &base_doc else {
+            panic!("ConfigFile must serialize to a JSON object");
+        };
+        let mut base = base_config;
+        base.configure_at(None);
+
+        let mut mutations: Vec<(Vec<PathSeg>, Option<JsonValue>)> = Vec::new();
+        // Removing a whole top-level key resets it to its default.
+        for key in base_object.keys() {
+            if !NON_SEMANTIC_SERIALIZED_FIELDS.contains(&key.as_str()) {
+                mutations.push((vec![PathSeg::Key(key.clone())], None));
+            }
+        }
+        // Leaf-level mutations inside semantic top-level keys.
+        for (key, value) in base_object {
+            if NON_SEMANTIC_SERIALIZED_FIELDS.contains(&key.as_str()) {
+                continue;
+            }
+            let mut path = vec![PathSeg::Key(key.clone())];
+            collect_leaf_mutations(value, &mut path, &mut mutations);
+        }
+
+        let mut deserialized = 0usize;
+        for (path, replacement) in &mutations {
+            let mut doc = base_doc.clone();
+            if !apply_leaf_mutation(&mut doc, path, replacement.as_ref()) {
+                continue;
+            }
+            let Some(candidate) = try_resolve_config_json(&doc) else {
+                continue;
+            };
+            deserialized += 1;
+            assert_ne!(
+                base, candidate,
+                "mutation at {path:?} produced an equal config; \
+                 the field is ignored by `PartialEq` but is not listed in \
+                 NON_SEMANTIC_SERIALIZED_FIELDS"
+            );
+        }
+        assert!(
+            deserialized > 50,
+            "only {deserialized} mutations deserialized; the fixture or \
+             mutation engine is not exercising the config surface"
+        );
     }
 }
